@@ -22,6 +22,7 @@ import numpy as np
 from haystack import default_from_dict, default_to_dict, logging
 from haystack.dataclasses import Document
 from haystack.document_stores.errors import DocumentStoreError, DuplicateDocumentError
+from haystack.document_stores.in_memory._snapshot import _write_snapshot
 from haystack.document_stores.types import DuplicatePolicy
 from haystack.utils import expit
 from haystack.utils.filters import document_matches_filter
@@ -490,14 +491,26 @@ class InMemoryDocumentStore:
     @_synchronized
     def save_to_disk(self, path: str) -> None:
         """
-        Write the database and its data to disk as a JSON file.
+        Write the database and its data to disk as a JSON file, publishing the snapshot only on success.
 
-        :param path: The path to the JSON file.
+        Coordinate all writers to the same path. Changes to the destination path, its symbolic links, or its
+        access controls must be mutually exclusive with the entire save, including the final replacement.
+        Use a stable lock independent of the snapshot, such as a separate lock file kept across saves.
+        On Windows, coordinate readers with saves to the same path as well. On POSIX, readers can continue
+        loading the previous snapshot until the new one is published.
+
+        :param path:
+            A path to a regular JSON file. Windows saves require a local NTFS volume with transaction support.
+            On POSIX, the directory must be writable. First saves on macOS require a removable staging file
+            and exclusive rename support. Other POSIX systems require hard-link support.
+            First saves on SELinux-labeled Linux volumes require libselinux.so.1 and a staging label matching
+            the create policy for the final name. Linux replacements must preserve the original project ID
+            and copy only extended attributes visible to the writer.
+            POSIX overwrites are supported on Linux and macOS. On macOS, compressed files cannot be replaced.
         """
         data: dict[str, Any] = self.to_dict()
         data["documents"] = [doc.to_dict(flatten=False) for doc in self.storage.values()]
-        with open(path, "w") as f:
-            json.dump(data, f)
+        _write_snapshot(path, data)
 
     @classmethod
     def load_from_disk(cls, path: str) -> "InMemoryDocumentStore":

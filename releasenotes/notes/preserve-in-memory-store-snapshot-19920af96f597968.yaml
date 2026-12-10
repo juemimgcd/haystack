@@ -1,0 +1,30 @@
+---
+upgrade:
+  - On POSIX, if your service can write to a pre-created snapshot but cannot create files in its directory,
+    move the snapshot to a directory writable by the service and update the path passed to
+    ``InMemoryDocumentStore.save_to_disk()``. Saving now requires permission to create and replace directory entries.
+    Existing snapshots must be writable regular files whose access controls the service can preserve.
+    First-time saves on macOS require permission to rename the staging file exclusively.
+    Other POSIX systems require a filesystem that supports hard links. On Linux, overwrites must be
+    able to read and preserve inode flags and the original project-quota ID.
+  - A first save on a Linux volume exposing SELinux labels requires the ``libselinux.so.1`` runtime in
+    the saving process's environment. Install the runtime or pre-create a writable file with the
+    correct label under its final name. Pre-creation also works for filename-specific transitions.
+  - Linux replacements copy only extended attributes visible to the saving process. The kernel can
+    hide administrator-managed attributes such as ``trusted.*`` from an unprivileged writer, so an
+    overwrite can silently drop them. If the snapshot carries such attributes, save to a new path
+    and have an administrator apply and verify the required metadata before switching readers.
+  - On POSIX, saving to one of several hard links now updates only that path. If all readers need the latest
+    snapshot, point them to one canonical path or replace the other hard links with symbolic links to it.
+  - Coordinate saves and external changes to the destination path, symbolic links and access controls.
+    Use a separate, stable lock file (for example, ``snapshot.json.lock``) or another shared lock
+    independent of the snapshot. Keep the lock file in place across saves and hold the lock through
+    publication. A lock on the old POSIX inode does not protect its replacement. An open snapshot
+    handle also conflicts with an exclusive Windows save. On Windows, include readers in that
+    coordination. On POSIX, readers can continue loading snapshots during a save.
+  - On Windows, save to a local NTFS volume with transaction support. Move snapshots stored on network
+    shares or other filesystems to such a volume before saving. Overwriting updates the JSON data stream
+    within a transaction, retaining the file's permissions, audit rules and alternate data streams.
+  - On macOS, use an uncompressed snapshot. On POSIX platforms other than Linux and macOS, save to a new filename.
+fixes:
+  - A failed call to ``InMemoryDocumentStore.save_to_disk()`` now leaves the previously saved index intact and loadable.

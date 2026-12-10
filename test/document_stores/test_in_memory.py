@@ -10,6 +10,7 @@ import math
 import tempfile
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor, wait
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
 from typing import Literal, cast
@@ -297,6 +298,21 @@ def test_update_by_filter_does_not_mutate_original_documents_or_other_stores() -
     finally:
         store_a.shutdown()
         store_b.shutdown()
+
+
+def test_save_to_disk_preserves_previous_snapshot_on_failure(tmp_path: Path) -> None:
+    store = InMemoryDocumentStore(shared=False)
+    saved = Document(content="first", meta={"source": "original"})
+    store.write_documents([saved])
+    path = tmp_path / "snapshot.json"
+    store.save_to_disk(str(path))
+
+    store.write_documents([Document(content="second", meta={"cached_at": datetime.now(UTC)})])
+    with pytest.raises(TypeError, match="Object of type datetime is not JSON serializable"):
+        store.save_to_disk(str(path))
+
+    assert InMemoryDocumentStore.load_from_disk(str(path)).filter_documents() == [saved]
+    assert list(tmp_path.iterdir()) == [path]
 
 
 @pytest.mark.parametrize("empty_snapshot", [False, True])
